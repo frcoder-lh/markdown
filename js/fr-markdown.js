@@ -50,6 +50,40 @@ function highlightCode(code, lang) {
 // 标题层级偏移量，由 computeHeadingShift 每次渲染前算好
 var headingShift = 0;
 
+// 设置项：段首缩进，值存在 localStorage 里，默认关闭
+var indentKey = "fr-indent";
+var indentEnabled = false;
+
+function applyIndent() {
+    var body = getOutBody();
+    if (body == null) return;
+    if (indentEnabled) body.classList.add("indent-first-line");
+    else body.classList.remove("indent-first-line");
+}
+
+function initSettings() {
+    indentEnabled = localStorage.getItem(indentKey) === "1";
+    $("#set-indent").prop("checked", indentEnabled);
+
+    $("#settings").click(function (e) {
+        e.stopPropagation();
+        $("#settings-panel").toggleClass("show");
+    });
+    $("#settings-panel").click(function (e) {
+        e.stopPropagation();
+    });
+    $(document).on("click", function () {
+        $("#settings-panel").removeClass("show");
+    });
+    $("#set-indent").on("change", function () {
+        indentEnabled = this.checked;
+        localStorage.setItem(indentKey, indentEnabled ? "1" : "0");
+        applyIndent();
+    });
+
+    applyIndent();
+}
+
 // 找出文档中实际用到的最深标题级别
 function maxHeadingDepth(tokens, depth) {
     for (var i = 0; i < tokens.length; i++) {
@@ -119,6 +153,104 @@ marked.use({
         }
     }
 });
+
+/**
+ * 编辑器内查找
+ * 这里这份 ace.js 没打包 searchbox 扩展，Ctrl+F 会被浏览器默认行为接管；
+ * 而 ace 是虚拟滚动，DOM 里只有可视区域那几行文字，浏览器原生查找搜不到下半篇内容。
+ * 所以补一个自己的查找框，走 ace 的 find / findNext 接口。
+ */
+function initFind() {
+    var bar = document.getElementById("find-bar");
+    var input = document.getElementById("find-input");
+    var info = document.getElementById("find-info");
+    var lastQuery = "";
+
+    function countMatches(q) {
+        if (!q) return 0;
+        var text = editor.getSession().getValue().toLowerCase();
+        var target = q.toLowerCase();
+        var count = 0, index = text.indexOf(target);
+        while (index !== -1) {
+            count++;
+            index = text.indexOf(target, index + target.length);
+        }
+        return count;
+    }
+
+    function showCount(q) {
+        if (!q) {
+            info.textContent = "";
+            return;
+        }
+        var count = countMatches(q);
+        info.textContent = count ? count + " 处" : "无结果";
+    }
+
+    function search(backwards) {
+        var q = input.value;
+        if (!q) {
+            info.textContent = "";
+            return;
+        }
+        var range;
+        if (q !== lastQuery) {
+            lastQuery = q;
+            range = editor.find(q, {caseSensitive: false, wholeWord: false, regExp: false, wrap: true});
+        } else {
+            range = backwards ? editor.findPrevious({wrap: true}) : editor.findNext({wrap: true});
+        }
+        showCount(q);
+    }
+
+    function open() {
+        bar.className = "show";
+        var selected = editor.getSelectedText();
+        if (selected && selected.indexOf("\n") === -1) input.value = selected;
+        input.focus();
+        input.select();
+        if (input.value) search(false);
+        else info.textContent = "";
+    }
+
+    function close() {
+        bar.className = "";
+        lastQuery = "";
+        editor.focus();
+    }
+
+    input.addEventListener("input", function () {
+        lastQuery = "";
+        showCount(input.value);
+    });
+
+    input.addEventListener("keydown", function (e) {
+        if (e.keyCode === 13) {
+            e.preventDefault();
+            search(e.shiftKey);
+        } else if (e.keyCode === 27) {
+            e.preventDefault();
+            close();
+        }
+    });
+
+    $("#find-prev").on("click", function () {
+        search(true);
+    });
+    $("#find-next").on("click", function () {
+        search(false);
+    });
+    $("#find-close").on("click", close);
+
+    $(document).on("keydown", function (e) {
+        if (e.keyCode === 70 && (e.ctrlKey || e.metaKey) && !e.altKey) {
+            e.preventDefault();
+            open();
+        } else if (e.keyCode === 27 && bar.className === "show") {
+            close();
+        }
+    });
+}
 
 /**
  * 菜单栏
@@ -340,6 +472,7 @@ function render(inString) {
     lastRendered = inString;
     headingShift = computeHeadingShift(marked.lexer(inString));
     body.innerHTML = marked.parse(inString);
+    applyIndent();
 }
 
 function scheduleRender() {
@@ -396,6 +529,8 @@ window.onload = function () {
     initStore();
     initBind();
     initDrag();
+    initFind();
+    initSettings();
 }
 
 /**

@@ -28,13 +28,25 @@
         <li id="delete">删除</li>
         <li id="download">下载</li>
         <li id="print">打印</li>
+        <li id="settings">设置</li>
     </ul>
     <div style="clear: both"></div>
     <input id="openFile" type="file" style="display:none;"/>
 </div>
+<div id="settings-panel">
+    <div class="settings-title">设置</div>
+    <label><input id="set-indent" type="checkbox"/> 段首缩进</label>
+</div>
 <div id="container">
     <div id="left">
         <div id="in"></div>
+        <div id="find-bar">
+            <input id="find-input" type="text" placeholder="查找"/>
+            <span id="find-info"></span>
+            <button id="find-prev" type="button" title="上一个（Shift+Enter）">↑</button>
+            <button id="find-next" type="button" title="下一个（Enter）">↓</button>
+            <button id="find-close" type="button" title="关闭（Esc）">✕</button>
+        </div>
     </div>
     <div id="right">
         <iframe id="out" src="out.html"></iframe>

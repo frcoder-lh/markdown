@@ -143,6 +143,14 @@
             margin: .9rem 0;
         }
 
+        body.indent-first-line p {
+            text-indent: 2em;
+        }
+
+        body.indent-first-line blockquote p {
+            text-indent: 0;
+        }
+
         blockquote {
             margin: 1.4rem 0;
             padding: .85rem 1.2rem;
@@ -330,22 +338,26 @@
                 margin-top: 3rem;
                 padding-top: 0;
                 border-top-style: none;
-                page-break-before: left;
+                break-before: page;
+                page-break-before: always;
             }
 
             /* 只有首个大标题才做成封面（标题居中偏下），章标题留在页首 */
             h1:first-child {
                 margin-top: 18rem;
+                break-before: auto;
                 page-break-before: auto;
             }
 
             /* 二级标题不再强制另起一页，避免大量半空白页 */
             h2 {
+                break-before: auto;
                 page-break-before: auto;
             }
 
             /* 标题不要孤零零落在页底 */
             h1, h2, h3, h4, h5, h6 {
+                break-after: avoid;
                 page-break-after: avoid;
             }
 
@@ -354,6 +366,7 @@
             }
 
             pre, table, blockquote {
+                break-inside: avoid;
                 page-break-inside: avoid;
             }
         }
