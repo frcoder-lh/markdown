@@ -5,33 +5,89 @@
 var welcomeDocName = "欢迎使用";
 var welcomeDocContent = "hello world!";
 var welcomeDocUrl = "welcome.md";
-var publishBaseUrl = "http://book.littletools.ml/";
 
-var keyStr = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=";
-var githubUrl = "https://api.github.com/repos/little-tools/md/contents/";
-var githubToken1 = "ghp_JnMDQD9KD";
-var githubToken3 = "jcVpklD144ivK";
-var githubToken2 = "3bGIzKPmdCLTUB";
-var gitBranch = "gh-pages";
+// 渲染与保存的延迟（毫秒），避免每敲一个字符就整篇重新渲染、写一次localStorage
+var renderDelay = 120;
+var saveDelay = 500;
+var renderTimer = null;
+var saveTimer = null;
+var outFrame = null;
+var outBody = null;
+var lastRendered = null;
+var lastSaved = null;
+var docLoaded = false;
 
 /**
  * 编辑器
  *
  */
 ace.require("ace/ext/language_tools");
-editor = ace.edit("in");
+var editor = ace.edit("in");
 editor.focus();
 editor.setFontSize(12);
 editor.setReadOnly(false);
 editor.setOption("wrap", "free");
 editor.setShowPrintMargin(false);
-editor.$blockScrolling = Infinity;
 editor.setOptions({
     enableBasicAutocompletion: true,
     enableSnippets: true,
     enableLiveAutocompletion: true
 });
 
+/**
+ * markdown解析与代码高亮
+ *
+ */
+function escapeHtml(text) {
+    return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+function highlightCode(code, lang) {
+    if (lang && hljs.getLanguage(lang)) return hljs.highlight(code, {language: lang}).value;
+    return hljs.highlightAuto(code).value;
+}
+
+marked.use({
+    gfm: true,
+    breaks: true,
+    renderer: {
+        // 支持 "## 标题@{锚点}" 写法：生成id并把@{...}从标题文字中去掉
+        heading: function (token) {
+            var html = this.parser.parseInline(token.tokens);
+            var anchor = token.text.match(/@\{(.*)\}/);
+            if (anchor == null) return "<h" + token.depth + ">" + html + "</h" + token.depth + ">\n";
+            return "<h" + token.depth + ' id="' + anchor[1] + '">' + html.replace(anchor[0], "") +
+                "</h" + token.depth + ">\n";
+        },
+        // 支持 "~~~语言@颜色" 写法：颜色写到pre上，语言写到code上
+        code: function (token) {
+            var lang = (token.lang || "").trim();
+            var codeClass = "", preClass = "";
+            if (lang) {
+                var parts = lang.split("@");
+                lang = parts[0];
+                if (lang) codeClass = ' class="lang-' + escapeHtml(lang) + '"';
+                if (parts[1]) preClass = ' class="' + escapeHtml(parts[1]) + '"';
+            }
+            var code = token.text, escaped = token.escaped;
+            var highlighted = highlightCode(code, lang);
+            if (highlighted != null && highlighted !== code) {
+                escaped = true;
+                code = highlighted;
+            }
+            return "<pre" + preClass + "><code" + codeClass + ">" + (escaped ? code : escapeHtml(code)) +
+                "\n</code></pre>\n";
+        },
+        // 站内锚点补 target="_self"，否则会受 out.html 的 <base target="_blank"> 影响而打开新标签
+        link: function (token) {
+            var html = this.parser.parseInline(token.tokens);
+            var out = '<a href="' + token.href + '"';
+            if (token.title) out += ' title="' + escapeHtml(token.title) + '"';
+            if (token.href.charAt(0) === "#") out += ' target="_self"';
+            return out + ">" + html + "</a>";
+        }
+    }
+});
 
 /**
  * 菜单栏
@@ -55,11 +111,19 @@ $("#new").click(function () {
     editor.focus();
 });
 $("#delete").click(function () {
-    if (nowDoc() === welcomeDocName) alert("本文件为系统文件，不能删除！");
-    else if (confirm("确认删除！")) {
+    flush();
+    if (nowDoc() === welcomeDocName) {
+        alert("本文件为系统文件，不能删除！");
+    } else if (confirm("确认删除！")) {
         delDoc(nowDoc());
         delSelect(nowDoc());
-        setSelect(getDocNames()[getDocNames().length - 1]);
+        var docnames = getDocNames();
+        if (docnames.length) {
+            nowDoc(docnames[docnames.length - 1]);
+            setSelect(docnames[docnames.length - 1]);
+        } else {
+            editor.setValue("");
+        }
     }
     editor.focus();
 });
@@ -75,17 +139,12 @@ $("#download").click(function () {
     saveFile();
 });
 $("#import").click(function () {
-    importPublishedFile();
-});
-$("#publish").click(function () {
-    publishFile();
+    importUrlFile();
 });
 $("#print").click(function () {
-    document.getElementById("out").contentWindow.print();
-});
-$("#settings").click(function () {
-    setUserName();
-    editor.focus();
+    flush();
+    var body = getOutBody();
+    if (body != null) body.ownerDocument.defaultView.print();
 });
 
 function setName(name) {
@@ -114,7 +173,6 @@ function saveDoc(name, content) {
 
 function delDoc(name) {
     localStorage.removeItem(setName(name));
-    localStorage.removeItem(setName(name) + "-url");
     var docnames = getDocNames();
     docnames.splice($.inArray(name, docnames), 1);
     localStorage.docnames = docnames;
@@ -135,25 +193,20 @@ function getDocNames() {
     return localStorage.docnames.toString().split(",");
 }
 
-function setDocUrl(name, url) {
-    $("#publishUrl").text(url).attr("href", url);
-    localStorage.setItem(setName(name) + "-url", url);
-}
-
-function getDocUrl(name) {
-    return localStorage.getItem(setName(name) + "-url");
-}
-
 function addSelect(name) {
     $("#doc-select").append("<option value=" + name + ">" + name + "</option>");
     $("#doc-select").val(name);
 }
 
 function setSelect(name) {
+    flushSave();
     nowDoc(name);
     $("#doc-select").val(name);
-    editor.setValue(localStorage.getItem(setName(name)));
-    $("#publishUrl").text(getDocUrl(name)).attr("href", getDocUrl(name));
+    var content = localStorage.getItem(setName(name));
+    if (content == null) content = "";
+    docLoaded = true;
+    lastSaved = content;
+    editor.setValue(content);
 }
 
 function delSelect(name) {
@@ -175,7 +228,7 @@ function openFile(file) {
                 return;
             }
         }
-        if ($.trim(editor.getValue()) == '' || confirm("确认导入文档？当前内容将被覆盖!") == true) {
+        if (editor.getValue().trim() == '' || confirm("确认导入文档？当前内容将被覆盖!") == true) {
             editor.setValue(content);
         }
     }
@@ -186,7 +239,8 @@ function saveFile() {
     var fileName = prompt("保存为：", nowDoc());
     if (fileName == null) return;
     fileName = fileName.replace(/\ +/g, "");
-    DownloadText(fileName + ".html", clearPlaceholder(getOutContents()));
+    flush();
+    DownloadText(fileName + ".html", getOutContents());
     editor.focus();
 }
 
@@ -201,12 +255,10 @@ function setRealContent(realContent, content) {
 }
 
 function getRealUrl(url) {
-    var realUrl = url.endsWith(".html") ? url : url + ".html";
-    realUrl = "http" + realUrl.substring(realUrl.indexOf("://"));
-    return realUrl;
+    return /\.(md|markdown|html?)$/i.test(url) ? url : url + ".html";
 }
 
-function importPublishedFile() {
+function importUrlFile() {
     var url = prompt("文档地址：");
     if (url == null) return;
     url = decodeURI(url.replace(/\ +/g, ""));
@@ -218,62 +270,15 @@ function importPublishedFile() {
             if (content == null) {
                 content = data;
             }
-            if ($.trim(editor.getValue()) == '' || confirm("确认导入文档？当前内容将被覆盖!") == true) {
+            if (editor.getValue().trim() == '' || confirm("确认导入文档？当前内容将被覆盖!") == true) {
                 editor.setValue(content);
                 editor.focus();
-                setDocUrl(nowDoc(), url);
             }
         },
         error: function () {
             alert("地址不存在！");
         }
     });
-
-}
-
-function publishFile() {
-    if ($.trim(getUserName()) == '') setUserName();
-    if ($.trim(getUserName()) != '') {
-        var fileName = prompt("发布为：", nowDoc());
-        if (fileName == null) return;
-        fileName = fileName.replace(/\ +/g, "");
-        var path = getUserName() + "/" + fileName;
-
-        var password = prompt("创建文档密码：");
-        appendPassWord(password, function (content) {
-
-            var realUrl = githubUrl + path;
-            if (!realUrl.endsWith(".html")) realUrl += ".html";
-
-            var showUrl = publishBaseUrl + path;
-
-            // 获取文档信息，探测文档是否存在
-            githubGetFileInfo(realUrl, function (data) {
-                if (confirm("文档已存在，是否覆盖!")) {
-                    saveOrUpdate(data.sha);
-                } else {
-                    setDocUrl(nowDoc(), showUrl);
-                }
-            }, function (e) {
-                if (e.status == 404) {
-                    saveOrUpdate();
-                }
-            });
-
-            function saveOrUpdate(sha) {
-                githubSaveFile(realUrl, sha, content,
-                    function () {
-                        alert("发布成功！");
-                        setDocUrl(nowDoc(), showUrl);
-                    }, function (e) {
-                        alert("发布失败！");
-                    });
-            }
-        }, function () {
-            alert("文档加密失败！");
-        });
-    }
-    editor.focus();
 }
 
 function switchEncode() {
@@ -281,131 +286,72 @@ function switchEncode() {
 }
 
 function getOutContents() {
-    return setRealContent(editor.getValue(), $("#out").contents().find("html").html());
-}
-
-function appendPassWord(password, success, fail) {
-
-    // 在输入密码时，选择取消或者选择确认时密码为空，都表示不加密码
-    if (password == null || $.trim(password) == '') {
-        success(getOutContents());
-        return;
-    }
-
-    var times = 0, files = ["out.html", "js/fr-password.js", "css/fr-password.css"], datas = {};
-    files.forEach(function (file) {
-        $.ajax({
-            type: "GET",
-            url: file,
-            success: function (data) {
-                datas[file] = data;
-                trigger();
-            },
-            error: function () {
-                trigger();
-            }
-        });
-    });
-
-    function trigger() {
-        times++;
-        if (times === files.length) {
-            if (datas["out.html"] == undefined || datas["css/fr-password.css"] == undefined || datas["js/fr-password.js"] == undefined) {
-                fail();
-            } else {
-                complete();
-            }
-        }
-    }
-
-    function complete() {
-        var content = datas["out.html"];
-        content = content.replace("<!---css/fr-password.css---->", '<style type="text/css">' + datas["css/fr-password.css"] + '</style>');
-        content = content.replace("<!---js/fr-password.js---->", '<script language="javascript">' + datas["js/fr-password.js"] + '</script>');
-        content = content.replace("@password@", password);
-        content = content.replace("@content@", $("#out").contents().find("body").html());
-        content = setRealContent(editor.getValue(), content);
-        success(content);
-    }
-}
-
-function clearPlaceholder(content) {
-    content = content.replace("<!---css/fr-password.css---->", '');
-    content = content.replace("<!---js/fr-password.js---->", '');
-    return content;
-}
-
-function setUserName() {
-    var username = prompt("请输入用户名：", localStorage.username);
-    if ($.trim(username) != '') {
-        localStorage.username = username.replace(/\ +/g, "");
-    }
-}
-
-function getUserName() {
-    return localStorage.username;
-}
-
-function getGithubToken() {
-    return githubToken1 + githubToken2 + githubToken3;
-}
-
-function githubGetFileInfo(url, success, fail) {
-    $.ajax({
-        type: "GET",
-        url: url,
-        data: {
-            "ref": gitBranch
-        },
-        success: success,
-        error: fail
-    });
-}
-
-function githubSaveFile(url, sha, content, success, fail) {
-    $.ajax({
-        type: "PUT",
-        url: url,
-        headers: {
-            "Authorization": "token " + getGithubToken()
-        },
-        data: JSON.stringify(sha ? {
-            "branch": gitBranch,
-            "message": "update",
-            "sha": sha,
-            "content": Base64Encode(content)
-        } : {
-            "branch": gitBranch,
-            "message": "save",
-            "content": Base64Encode(content)
-        }),
-        dataType: 'json',
-        ContentType: "application/json",
-        success: success,
-        error: fail
-    });
+    var body = getOutBody();
+    return setRealContent(editor.getValue(), body == null ? "" : body.parentNode.innerHTML);
 }
 
 /**
  * 生成器
  *
  */
-function out(inString) {
-    $("#out").contents().find("body").html(marked(inString,
-        {
-            breaks: true,
-            highlight: function (code, lang) {
-                if (lang == undefined || !hljs.listLanguages().includes(lang)) {
-                    return hljs.highlightAuto(code).value;
-                }
-                return hljs.highlight(lang, code).value;
-            }
-        }));
+// 取得渲染容器的body，元素缓存下来，避免每次渲染都重新查找iframe文档
+function getOutBody() {
+    if (!outFrame) outFrame = document.getElementById("out");
+    if (!outFrame.contentDocument || !outFrame.contentDocument.body) return null;
+    if (outBody !== outFrame.contentDocument.body) outBody = outFrame.contentDocument.body;
+    return outBody;
+}
+
+function render(inString) {
+    if (inString === lastRendered) return;
+    var body = getOutBody();
+    if (body == null) return;
+    lastRendered = inString;
+    body.innerHTML = marked.parse(inString);
+}
+
+function scheduleRender() {
+    if (renderTimer) clearTimeout(renderTimer);
+    renderTimer = setTimeout(function () {
+        renderTimer = null;
+        render(editor.getValue());
+    }, renderDelay);
+}
+
+function saveNow() {
+    if (saveTimer) {
+        clearTimeout(saveTimer);
+        saveTimer = null;
+    }
+    if (!docLoaded) return;
+    var content = editor.getValue();
+    if (content === lastSaved) return;
+    lastSaved = content;
+    saveDoc(nowDoc(), content);
+}
+
+function flushSave() {
+    saveNow();
+}
+
+function scheduleSave() {
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = setTimeout(saveNow, saveDelay);
+}
+
+// 立即完成挂起的渲染与保存（切换/删除文档、下载、打印、关闭页面前调用）
+function flush() {
+    if (renderTimer) {
+        clearTimeout(renderTimer);
+        renderTimer = null;
+    }
+    render(editor.getValue());
+    saveNow();
 }
 
 editor.getSession().on("change", function () {
-    out(editor.getValue());
-    saveDoc(nowDoc(), editor.getValue());
+    scheduleRender();
+    scheduleSave();
 })
 
 /**
@@ -467,24 +413,11 @@ function initSelete() {
 }
 
 function initBind() {
+    outFrame = document.getElementById("out");
+
     $("#openFile").on("change", function () {
         openFile(document.getElementById("openFile").files[0]);
     });
-
-    new ClipboardJS('#copyPublishUrl', {
-        text: function () {
-            return $("#publishUrl").text();
-        }
-    });
-    $("#publishUrl").bind("contextmenu", function (e) {
-        return false;
-    }).mousedown(function (e) {
-        if (3 == e.which) {
-            $('#copyPublishUrl').click();
-            alert('地址已复制到剪切板！');
-        }
-    });
-
 
     //监听ctrl+p打印
     function listenCtrlP(e) {
@@ -492,9 +425,22 @@ function initBind() {
             e.preventDefault();
             $("#print").click();
         }
-    };
+    }
+
+    function bindFrame() {
+        outFrame.contentWindow.addEventListener('keydown', listenCtrlP);
+        // iframe加载（或重载）后重新渲染，避免预览空白
+        lastRendered = null;
+        render(editor.getValue());
+    }
+
+    outFrame.addEventListener("load", bindFrame);
     document.addEventListener('keydown', listenCtrlP);
-    document.getElementById("out").contentWindow.addEventListener('keydown', listenCtrlP);
+    bindFrame();
+
+    window.addEventListener("beforeunload", function () {
+        flush();
+    });
 }
 
 function initDrag() {
@@ -527,137 +473,15 @@ function initDrag() {
  * 工具函数
  *
  */
-function GB2312UTF8() {
-    this.Dig2Dec = function (s) {
-        var retV = 0;
-        if (s.length == 4) {
-            for (var i = 0; i < 4; i++) {
-                retV += eval(s.charAt(i)) * Math.pow(2, 3 - i);
-            }
-            return retV;
-        }
-        return -1;
-    }
-    this.Hex2Utf8 = function (s) {
-        var retS = "";
-        var tempS = "";
-        var ss = "";
-        if (s.length == 16) {
-            tempS = "1110" + s.substring(0, 4);
-            tempS += "10" + s.substring(4, 10);
-            tempS += "10" + s.substring(10, 16);
-            var sss = "0123456789ABCDEF";
-            for (var i = 0; i < 3; i++) {
-                retS += "%";
-                ss = tempS.substring(i * 8, (eval(i) + 1) * 8);
-                retS += sss.charAt(this.Dig2Dec(ss.substring(0, 4)));
-                retS += sss.charAt(this.Dig2Dec(ss.substring(4, 8)));
-            }
-            return retS;
-        }
-        return "";
-    }
-    this.Dec2Dig = function (n1) {
-        var s = "";
-        var n2 = 0;
-        for (var i = 0; i < 4; i++) {
-            n2 = Math.pow(2, 3 - i);
-            if (n1 >= n2) {
-                s += '1';
-                n1 = n1 - n2;
-            } else
-                s += '0';
-        }
-        return s;
-    }
-
-    this.Str2Hex = function (s) {
-        var c = "";
-        var n;
-        var ss = "0123456789ABCDEF";
-        var digS = "";
-        for (var i = 0; i < s.length; i++) {
-            c = s.charAt(i);
-            n = ss.indexOf(c);
-            digS += this.Dec2Dig(eval(n));
-        }
-        return digS;
-    }
-    this.Gb2312ToUtf8 = function (s1) {
-        var s = escape(s1);
-        var sa = s.split("%");
-        var retV = "";
-        if (sa[0] != "") {
-            retV = sa[0];
-        }
-        for (var i = 1; i < sa.length; i++) {
-            if (sa[i].substring(0, 1) == "u") {
-                retV += this.Hex2Utf8(this.Str2Hex(sa[i].substring(1, 5)));
-                if (sa[i].length) {
-                    retV += sa[i].substring(5);
-                }
-            } else {
-                retV += unescape("%" + sa[i]);
-                if (sa[i].length) {
-                    retV += sa[i].substring(5);
-                }
-            }
-        }
-        return retV;
-    }
-    this.Utf8ToGb2312 = function (str1) {
-        var substr = "";
-        var a = "";
-        var b = "";
-        var c = "";
-        var i = -1;
-        i = str1.indexOf("%");
-        if (i == -1) {
-            return str1;
-        }
-        while (i != -1) {
-            if (i < 3) {
-                substr = substr + str1.substr(0, i - 1);
-                str1 = str1.substr(i + 1, str1.length - i);
-                a = str1.substr(0, 2);
-                str1 = str1.substr(2, str1.length - 2);
-                if (parseInt("0x" + a) & 0x80 == 0) {
-                    substr = substr + String.fromCharCode(parseInt("0x" + a));
-                } else if (parseInt("0x" + a) & 0xE0 == 0xC0) { //two byte
-                    b = str1.substr(1, 2);
-                    str1 = str1.substr(3, str1.length - 3);
-                    var widechar = (parseInt("0x" + a) & 0x1F) << 6;
-                    widechar = widechar | (parseInt("0x" + b) & 0x3F);
-                    substr = substr + String.fromCharCode(widechar);
-                } else {
-                    b = str1.substr(1, 2);
-                    str1 = str1.substr(3, str1.length - 3);
-                    c = str1.substr(1, 2);
-                    str1 = str1.substr(3, str1.length - 3);
-                    var widechar = (parseInt("0x" + a) & 0x0F) << 12;
-                    widechar = widechar | ((parseInt("0x" + b) & 0x3F) << 6);
-                    widechar = widechar | (parseInt("0x" + c) & 0x3F);
-                    substr = substr + String.fromCharCode(widechar);
-                }
-            } else {
-                substr = substr + str1.substring(0, i);
-                str1 = str1.substring(i);
-            }
-            i = str1.indexOf("%");
-        }
-
-        return substr + str1;
-    }
-}
-
 function DownloadText(filename, content) {
     if (document.createElement("a").download != undefined)//谷歌和火狐，使用“a”标签的download属性
     {
         var aLink = document.createElement('a');
-        var blob = new Blob([content]);
+        var blob = new Blob([content], {type: "text/html;charset=utf-8"});
         aLink.download = filename;
         aLink.href = URL.createObjectURL(blob);
         aLink.click();
+        URL.revokeObjectURL(aLink.href);
     } else//IE
     {
         var Folder = BrowseFolder();
@@ -689,102 +513,3 @@ function BrowseFolder() {//使用ActiveX控件，选择保存目录
         alert(e.message);
     }
 }
-
-function Base64Encode(input) {
-    var output = "";
-    var chr1, chr2, chr3, enc1, enc2, enc3, enc4;
-    var i = 0;
-    input = _utf8_encode(input);
-    while (i < input.length) {
-        chr1 = input.charCodeAt(i++);
-        chr2 = input.charCodeAt(i++);
-        chr3 = input.charCodeAt(i++);
-        enc1 = chr1 >> 2;
-        enc2 = ((chr1 & 3) << 4) | (chr2 >> 4);
-        enc3 = ((chr2 & 15) << 2) | (chr3 >> 6);
-        enc4 = chr3 & 63;
-        if (isNaN(chr2)) {
-            enc3 = enc4 = 64;
-        } else if (isNaN(chr3)) {
-            enc4 = 64;
-        }
-        output = output +
-            keyStr.charAt(enc1) + keyStr.charAt(enc2) +
-            keyStr.charAt(enc3) + keyStr.charAt(enc4);
-    }
-    return output;
-}
-
-// public method for decoding
-function Base64Decode(input) {
-    var output = "";
-    var chr1, chr2, chr3;
-    var enc1, enc2, enc3, enc4;
-    var i = 0;
-    input = input.replace(/[^A-Za-z0-9\+\/\=]/g, "");
-    while (i < input.length) {
-        enc1 = keyStr.indexOf(input.charAt(i++));
-        enc2 = keyStr.indexOf(input.charAt(i++));
-        enc3 = keyStr.indexOf(input.charAt(i++));
-        enc4 = keyStr.indexOf(input.charAt(i++));
-        chr1 = (enc1 << 2) | (enc2 >> 4);
-        chr2 = ((enc2 & 15) << 4) | (enc3 >> 2);
-        chr3 = ((enc3 & 3) << 6) | enc4;
-        output = output + String.fromCharCode(chr1);
-        if (enc3 != 64) {
-            output = output + String.fromCharCode(chr2);
-        }
-        if (enc4 != 64) {
-            output = output + String.fromCharCode(chr3);
-        }
-    }
-    output = _utf8_decode(output);
-    return output;
-}
-
-// private method for UTF-8 encoding
-function _utf8_encode(string) {
-    string = string.replace(/\r\n/g, "\n");
-    var utftext = "";
-    for (var n = 0; n < string.length; n++) {
-        var c = string.charCodeAt(n);
-        if (c < 128) {
-            utftext += String.fromCharCode(c);
-        } else if ((c > 127) && (c < 2048)) {
-            utftext += String.fromCharCode((c >> 6) | 192);
-            utftext += String.fromCharCode((c & 63) | 128);
-        } else {
-            utftext += String.fromCharCode((c >> 12) | 224);
-            utftext += String.fromCharCode(((c >> 6) & 63) | 128);
-            utftext += String.fromCharCode((c & 63) | 128);
-        }
-
-    }
-    return utftext;
-}
-
-// private method for UTF-8 decoding
-function _utf8_decode(utftext) {
-    var string = "";
-    var i = 0;
-    var c = c1 = c2 = 0;
-    while (i < utftext.length) {
-        c = utftext.charCodeAt(i);
-        if (c < 128) {
-            string += String.fromCharCode(c);
-            i++;
-        } else if ((c > 191) && (c < 224)) {
-            c2 = utftext.charCodeAt(i + 1);
-            string += String.fromCharCode(((c & 31) << 6) | (c2 & 63));
-            i += 2;
-        } else {
-            c2 = utftext.charCodeAt(i + 1);
-            c3 = utftext.charCodeAt(i + 2);
-            string += String.fromCharCode(((c & 15) << 12) | ((c2 & 63) << 6) | (c3 & 63));
-            i += 3;
-        }
-    }
-    return string;
-}
-
-

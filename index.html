@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" manifest="MarkdownOnline.cache">
+<html lang="en">
 <head>
     <meta http-equiv="Content-Type" content="text/html; charset=UTF-8"/>
     <meta http-equiv="pragma" content="no-cache"/>
@@ -8,6 +8,9 @@
     <meta http-equiv="keywords" content="Markdown,markdown online,markdown,online,editor,编辑器,在线编辑器"/>
     <meta http-equiv="description" content="markdown轻量级在线编辑器"/>
     <link rel="icon" type="image/x-icon" href="image/favicon.ico"/>
+    <link rel="apple-touch-icon" href="image/icon-192.png"/>
+    <link rel="manifest" href="manifest.json"/>
+    <meta name="theme-color" content="#222222"/>
     <link rel="stylesheet" type="text/css" href="css/fr-markdown.css"/>
 
     <title>Markdown Online</title>
@@ -23,13 +26,9 @@
         <li id="open">打开</li>
         <li id="import">导入</li>
         <li id="delete">删除</li>
-        <li id="publish">发布</li>
         <li id="download">下载</li>
         <li id="print">打印</li>
-        <li id="settings">设置</li>
     </ul>
-    <a id="publishUrl" target="_blank"></a>
-    <button id="copyPublishUrl" type="button" style="display:none;"></button>
     <div style="clear: both"></div>
     <input id="openFile" type="file" style="display:none;"/>
 </div>
@@ -42,13 +41,22 @@
     </div>
 </div>
 
-<script src="js/jquery-3.2.0.min.js" type="text/javascript" charset="utf-8"></script>
+<script src="js/jquery-4.1.0.min.js" type="text/javascript" charset="utf-8"></script>
+<script src="js/marked.min.js" type="text/javascript" charset="utf-8"></script>
+<script src="js/highlight.min.js" type="text/javascript" charset="utf-8"></script>
 <script src="js/ace.js" type="text/javascript" charset="utf-8"></script>
 <script src="js/ext-language_tools.js" type="text/javascript" charset="utf-8"></script>
-<script src="js/marked.min.js" type="text/javascript" charset="utf-8"></script>
-<script src="js/highlight.pack.js" type="text/javascript" charset="utf-8"></script>
-<script src="js/clipboard.min.js" type="text/javascript" charset="utf-8"></script>
 <script src="js/fr-markdown.js" type="text/javascript" charset="utf-8"></script>
+<script type="text/javascript">
+    // 注册离线缓存（替代已废弃的 AppCache）
+    if ("serviceWorker" in navigator) {
+        window.addEventListener("load", function () {
+            navigator.serviceWorker.register("sw.js").catch(function () {
+                // 非 HTTPS 或本地文件方式打开时注册会失败，忽略即可
+            });
+        });
+    }
+</script>
 
 </body>
 </html>
