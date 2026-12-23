@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <base target="_blank"/>
-    <link rel="icon" type="image/x-icon" href="image/favicon.ico"/>
+    <link rel="icon" type="image/x-icon" href="image/favicon.ico?v=2"/>
     <style type="text/css">
         :root {
             --page-bg: #eef1f5;
@@ -311,6 +311,9 @@
         @media print {
             html {
                 background: none;
+                /* 保留背景色与遮罩，否则蓝色 >>> 图标、代码块配色、表头底色打印时全部丢失 */
+                -webkit-print-color-adjust: exact;
+                print-color-adjust: exact;
             }
 
             body {
@@ -322,11 +325,28 @@
                 font-size: 11pt;
             }
 
-            h1, h1:first-child {
+            h1 {
                 font-size: 3rem;
-                margin-top: 18rem;
+                margin-top: 3rem;
                 padding-top: 0;
                 border-top-style: none;
+                page-break-before: left;
+            }
+
+            /* 只有首个大标题才做成封面（标题居中偏下），章标题留在页首 */
+            h1:first-child {
+                margin-top: 18rem;
+                page-break-before: auto;
+            }
+
+            /* 二级标题不再强制另起一页，避免大量半空白页 */
+            h2 {
+                page-break-before: auto;
+            }
+
+            /* 标题不要孤零零落在页底 */
+            h1, h2, h3, h4, h5, h6 {
+                page-break-after: avoid;
             }
 
             h1:first-child::after {

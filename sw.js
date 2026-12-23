@@ -3,7 +3,7 @@
  *
  * 修改任何静态资源后，请把 cacheName 的版本号加 1，否则用户会继续用旧缓存。
  */
-var cacheName = "markdown-online-v5";
+var cacheName = "markdown-online-v6";
 
 var precacheUrls = [
     "index.html",
