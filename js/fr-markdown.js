@@ -47,6 +47,36 @@ function highlightCode(code, lang) {
     return hljs.highlightAuto(code).value;
 }
 
+// 标题层级偏移量，由 computeHeadingShift 每次渲染前算好
+var headingShift = 0;
+
+// 找出文档中实际用到的最深标题级别
+function maxHeadingDepth(tokens, depth) {
+    for (var i = 0; i < tokens.length; i++) {
+        var t = tokens[i];
+        if (t.type === "heading" && t.depth > depth) depth = t.depth;
+        if (t.tokens) depth = maxHeadingDepth(t.tokens, depth);
+        if (t.items) {
+            for (var j = 0; j < t.items.length; j++) {
+                if (t.items[j].tokens) depth = maxHeadingDepth(t.items[j].tokens, depth);
+            }
+        }
+    }
+    return depth;
+}
+
+// 智能对齐层级：最深的一级标题固定渲染为 h6，其余按相对关系上移
+// 例：只用到 # 时渲染为 h6；用到 # 和 ## 时分别渲染为 h5、h6
+function computeHeadingShift(tokens) {
+    var maxDepth = maxHeadingDepth(tokens, 0);
+    return maxDepth ? 6 - maxDepth : 0;
+}
+
+function headingLevel(depth) {
+    var level = depth + headingShift;
+    return level > 6 ? 6 : level < 1 ? 1 : level;
+}
+
 marked.use({
     gfm: true,
     breaks: true,
@@ -54,10 +84,11 @@ marked.use({
         // 支持 "## 标题@{锚点}" 写法：生成id并把@{...}从标题文字中去掉
         heading: function (token) {
             var html = this.parser.parseInline(token.tokens);
+            var level = headingLevel(token.depth);
             var anchor = token.text.match(/@\{(.*)\}/);
-            if (anchor == null) return "<h" + token.depth + ">" + html + "</h" + token.depth + ">\n";
-            return "<h" + token.depth + ' id="' + anchor[1] + '">' + html.replace(anchor[0], "") +
-                "</h" + token.depth + ">\n";
+            if (anchor == null) return "<h" + level + ">" + html + "</h" + level + ">\n";
+            return "<h" + level + ' id="' + anchor[1] + '">' + html.replace(anchor[0], "") +
+                "</h" + level + ">\n";
         },
         // 支持 "~~~语言@颜色" 写法：颜色写到pre上，语言写到code上
         code: function (token) {
@@ -307,6 +338,7 @@ function render(inString) {
     var body = getOutBody();
     if (body == null) return;
     lastRendered = inString;
+    headingShift = computeHeadingShift(marked.lexer(inString));
     body.innerHTML = marked.parse(inString);
 }
 
